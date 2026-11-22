@@ -28,10 +28,12 @@ Route::post('/antrean/{id}/batal', [AntreanController::class, 'batalkanOlehAdmin
     ->middleware('auth:sanctum');
 
 //Login Aadmin
-Route::post('/admin/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
+Route::post('/admin/login', [AuthController::class, 'login'])->middleware(['web', 'throttle:20,1']);
 
 Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
-    Route::post('/antrean/{id}/batal', [AntreanController::class, 'batalkanOlehAdmin']);
-    // Sprint 4: panggil, ubah status, sisipan masuk grup ini
+
+    Route::get('/antrean', [AntreanController::class, 'index']);
+    Route::post('/antrean/panggil', [AntreanController::class, 'panggil']);
+    Route::post('/antrean/{id}/batal', [AntreanController::class, 'batalkanOlehAdmin'])->whereNumber('id');
 });

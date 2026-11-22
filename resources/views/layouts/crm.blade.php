@@ -9,6 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script defer src="{{ asset('js/crm.js') }}?v={{ filemtime(public_path('js/crm.js')) }}"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <script>
         tailwind.config = { theme: { extend: {
@@ -20,7 +21,7 @@
             }
         } } }
     </script>
-    <style>:focus-visible { outline: 2px solid #1F2A37; outline-offset: 2px; }</style>
+    <style>:focus-visible { outline: 2px solid #1F2A37; outline-offset: 2px; } [x-cloak] { display: none !important; }</style>
 </head>
 <body class="bg-white text-ink font-sans antialiased min-h-screen">
 

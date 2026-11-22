@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 
 /**
  * Logika bisnis registrasi & penerbitan antrean.
@@ -207,16 +208,136 @@ class AntreanService
     public function batalkanOlehAdmin(int $antreanId): Antrean
     {
         return DB::transaction(function () use ($antreanId) {
-            $antrean = Antrean::lockForUpdate()->findOrFail($antreanId);
+            $antrean = Antrean::lockForUpdate()->find($antreanId);
 
-            // Catatan: batas status untuk admin BELUM dikonfirmasi PO — lihat poin di bawah
-            if ($antrean->status === 'selesai') {
-                abort(422, 'Antrean sudah selesai, tidak dapat dibatalkan');
+            if (! $antrean) {
+                abort(404, 'Antrean tidak ditemukan');
+            }
+
+            if ($antrean->status !== 'menunggu') {
+                abort(422, 'Antrean hanya dapat dibatalkan petugas saat berstatus menunggu');
             }
 
             $antrean->update(['status' => 'dibatalkan']);
 
             return $antrean;
         });
+    }
+
+    public function daftarAdmin(?string $tanggal = null, string $kelompok = 'semua', ?string $q = null): array
+    {
+        $tanggal = $tanggal ?: now()->toDateString();
+
+        $semua = Antrean::with('pasien:id,nama_lengkap,no_rekam_medis')
+            ->where('tanggal_antrean', $tanggal)
+            ->orderBy('nomor_antrean')
+            ->get();
+
+        $sedang = $semua->where('status', 'dipanggil')->sortByDesc('updated_at')->first();
+        $nextId = $sedang ? null : $semua->firstWhere('status', 'menunggu')?->id;
+
+        $perKelompok = $semua->countBy(fn (Antrean $a) => $this->kelompok($a));
+
+        $baris = $semua
+            ->when($kelompok !== 'semua', fn ($c) => $c->filter(fn (Antrean $a) => $this->kelompok($a) === $kelompok))
+            ->when($q, fn ($c) => $c->filter(fn (Antrean $a) => $this->cocok($a, $q)))
+            ->map(fn (Antrean $a) => $this->formatPanggilan($a) + [
+                'status'   => $a->status,
+                'kelompok' => $this->kelompok($a),
+                'aksi'     => $this->aksi($a, $nextId),
+            ])
+            ->values();
+
+        return [
+            'sedang_dipanggil' => $sedang ? $this->formatPanggilan($sedang) : null,
+            'ringkasan' => [
+                'semua'    => $semua->count(),
+                'menunggu' => $perKelompok->get('menunggu', 0),
+                'sisipan'  => $perKelompok->get('sisipan', 0),
+                'selesai'  => $perKelompok->get('selesai', 0),
+            ],
+            'antrean' => $baris,
+        ];
+    }
+
+    public function panggilBerikutnya(): array
+    {
+        $hariIni = now()->toDateString();
+
+        try {
+            // Lock mencegah dobel-klik atau dua request bersamaan memanggil 2 nomor sekaligus
+            $antrean = Cache::lock("panggil_antrean_{$hariIni}", 10)->block(5, function () use ($hariIni) {
+                return DB::transaction(function () use ($hariIni) {
+                    $sedang = Antrean::where('tanggal_antrean', $hariIni)
+                        ->where('status', 'dipanggil')
+                        ->first();
+
+                    if ($sedang) {
+                        abort(422, "Nomor {$sedang->nomor_tampil} masih berstatus dipanggil. Tandai Hadir atau Belum Hadir terlebih dahulu");
+                    }
+
+                    $next = Antrean::where('tanggal_antrean', $hariIni)
+                        ->where('status', 'menunggu')
+                        ->orderBy('nomor_antrean')
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $next) {
+                        abort(404, 'Tidak ada antrean yang menunggu hari ini');
+                    }
+
+                    $next->update(['status' => 'dipanggil', 'jumlah_panggilan' => 1]);
+
+                    return $next;
+                });
+            });
+        } catch (LockTimeoutException) {
+            abort(429, 'Sedang ada proses panggilan lain, coba lagi sebentar');
+        }
+
+        // Setelah commit, supaya polling pasien langsung melihat nomor berjalan baru (bukan menunggu cache 3 detik)
+        Cache::forget("antrean_berjalan_{$hariIni}");
+
+        return $this->formatPanggilan($antrean->load('pasien:id,nama_lengkap,no_rekam_medis'));
+    }
+
+    private function kelompok(Antrean $a): string
+    {
+        if (in_array($a->status, ['selesai', 'dibatalkan', 'hangus'])) {
+            return 'selesai';
+        }
+
+        return $a->is_sisipan ? 'sisipan' : 'menunggu';
+    }
+
+    private function aksi(Antrean $a, ?int $nextId): array
+    {
+        return match ($a->status) {
+            'menunggu'    => array_values(array_filter([$a->id === $nextId ? 'panggil' : null, 'batal'])),
+            'dipanggil'   => ['hadir', 'belum_hadir'],
+            'hadir'       => ['selesai'],
+            'belum_hadir' => $a->jumlah_panggilan < 3 ? ['panggil_ulang'] : [],
+            default       => [],
+        };
+    }
+
+    private function cocok(Antrean $a, string $q): bool
+    {
+        $q = mb_strtolower(trim($q));
+
+        return str_contains(mb_strtolower($a->nomor_tampil), $q)
+            || str_contains(mb_strtolower($a->pasien->nama_lengkap ?? ''), $q)
+            || str_contains(mb_strtolower($a->pasien->no_rekam_medis ?? ''), $q);
+    }
+
+    private function formatPanggilan(Antrean $a): array
+    {
+        return [
+            'id'               => $a->id,
+            'nomor_tampil'     => $a->nomor_tampil,
+            'nama'             => $a->pasien->nama_lengkap,
+            'no_rm'            => $a->pasien->no_rekam_medis,
+            'jumlah_panggilan' => $a->jumlah_panggilan,
+        ];
     }
 }

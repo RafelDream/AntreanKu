@@ -4,28 +4,22 @@ namespace App\Console\Commands;
 
 use App\Models\Antrean;
 use Illuminate\Console\Command;
+use App\Services\AntreanService;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class SimulasiPanggilAntrean extends Command
 {
     protected $signature = 'antrean:panggil';
     protected $description = 'Simulasi admin memanggil nomor antrean berikutnya (dipakai sebelum Dashboard Admin Sprint 4 jadi)';
 
-    public function handle(): int
+    public function handle(AntreanService $service): int
     {
-        $hariIni = now()->toDateString();
-
-        $next = Antrean::where('tanggal_antrean', $hariIni)
-            ->where('status', 'menunggu')
-            ->orderBy('nomor_antrean')
-            ->first();
-
-        if (! $next) {
-            $this->warn('Tidak ada antrean menunggu hari ini.');
-            return self::SUCCESS;
+        try {
+            $a = $service->panggilBerikutnya();
+            $this->info("Nomor {$a['nomor_tampil']} dipanggil.");
+        } catch (HttpExceptionInterface $e) {
+            $this->warn($e->getMessage());
         }
-
-        $next->update(['status' => 'dipanggil']);
-        $this->info("Nomor antrean {$next->nomor_antrean} dipanggil.");
 
         return self::SUCCESS;
     }

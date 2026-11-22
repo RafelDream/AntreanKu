@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 
 class Antrean extends Model
 {
@@ -27,4 +28,12 @@ class Antrean extends Model
     {
         return $this->belongsTo(Pasien::class);
     }
+
+    protected function nomorTampil(): Attribute
+    {
+        return Attribute::get(
+            fn () => 'A-' . str_pad((string) $this->nomor_antrean, 2, '0', STR_PAD_LEFT)
+        );
+    }
 }
+
