@@ -2,11 +2,15 @@ document.addEventListener("alpine:init", () => {
     const csrf = () =>
         document.querySelector('meta[name="csrf-token"]')?.content ?? "";
 
-    async function api(url, method = "POST") {
+    async function api(url, method = "POST", body = null) {
+        const headers = { Accept: "application/json", "X-CSRF-TOKEN": csrf() };
+        if (body) headers["Content-Type"] = "application/json";
+
         const res = await fetch(url, {
             method,
             credentials: "same-origin",
-            headers: { Accept: "application/json", "X-CSRF-TOKEN": csrf() },
+            headers,
+            body: body ? JSON.stringify(body) : undefined,
         });
 
         if (res.status === 401) {
@@ -29,7 +33,8 @@ document.addEventListener("alpine:init", () => {
         return json;
     }
 
-    // url: null = endpoint belum dibuat (A41-A45), tombol tampil nonaktif
+    const urlStatus = (r) => `/api/admin/antrean/${r.id}/status`;
+
     const AKSI = {
         panggil: {
             label: "Panggil",
@@ -48,22 +53,34 @@ document.addEventListener("alpine:init", () => {
         },
         hadir: {
             label: "Hadir",
-            url: null,
+            url: urlStatus,
+            body: { status: "hadir" },
             hover: "hover:bg-[#07b54c] hover:text-white",
         },
         belum_hadir: {
             label: "Belum",
-            url: null,
+            url: urlStatus,
+            body: { status: "belum_hadir" },
             hover: "hover:bg-red-500 hover:text-white",
+            // panggilan ke-3 yang tidak hadir menghanguskan nomor (tidak bisa dibalik)
+            konfirmasi: (r) =>
+                r.jumlah_panggilan >= 3
+                    ? {
+                          judul: "Hanguskan nomor?",
+                          pesan: `Nomor ${r.nomor_tampil} sudah dipanggil 3 kali. Menandai Belum akan menghanguskan nomor ini.`,
+                          tombol: "Ya, hanguskan",
+                      }
+                    : null,
         },
         selesai: {
             label: "Selesai",
-            url: null,
+            url: urlStatus,
+            body: { status: "selesai" },
             hover: "hover:bg-[#07b54c] hover:text-white",
         },
         panggil_ulang: {
             label: "Panggil ulang",
-            url: null,
+            url: (r) => `/api/admin/antrean/${r.id}/panggil-ulang`,
             hover: "hover:bg-ink hover:text-white",
         },
     };
@@ -135,21 +152,22 @@ document.addEventListener("alpine:init", () => {
             const def = AKSI[a];
             if (!def?.url || this.busy) return;
 
-            if (def.konfirmasi) {
+            const k = def.konfirmasi?.(row);
+            if (k) {
                 this.dialog = {
                     buka: true,
-                    ...def.konfirmasi(row),
-                    ya: () => this.kirim(def.url(row)),
+                    ...k,
+                    ya: () => this.kirim(def, row),
                 };
                 this.$nextTick(() => this.$refs.btnKembali?.focus());
                 return;
             }
 
-            this.kirim(def.url(row));
+            this.kirim(def, row);
         },
 
         panggilBerikutnya() {
-            this.kirim(AKSI.panggil.url());
+            this.kirim(AKSI.panggil);
         },
 
         dialogYa() {
@@ -162,12 +180,12 @@ document.addEventListener("alpine:init", () => {
             this.dialog.buka = false;
         },
 
-        async kirim(url) {
+        async kirim(def, row = null) {
             if (this.busy) return;
             this.busy = true;
 
             try {
-                const json = await api(url, "POST");
+                const json = await api(def.url(row), "POST", def.body ?? null);
                 this.notif(json.message || "Berhasil", "ok");
             } catch (e) {
                 this.notif(

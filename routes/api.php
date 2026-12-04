@@ -35,5 +35,7 @@ Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
 
     Route::get('/antrean', [AntreanController::class, 'index']);
     Route::post('/antrean/panggil', [AntreanController::class, 'panggil']);
+    Route::post('/antrean/{id}/panggil-ulang', [AntreanController::class, 'panggilUlang'])->whereNumber('id');
+    Route::post('/antrean/{id}/status', [AntreanController::class, 'ubahStatus'])->whereNumber('id');
     Route::post('/antrean/{id}/batal', [AntreanController::class, 'batalkanOlehAdmin'])->whereNumber('id');
 });

@@ -18,8 +18,6 @@
 
     <div>
         <div class="flex gap-3">
-            <button type="button" disabled title="Belum tersedia"
-                    class="px-4 py-2.5 rounded border border-line text-sm font-semibold hover:bg-wash disabled:opacity-40 disabled:cursor-not-allowed">Panggil ulang</button>
             <button type="button" @click="panggilBerikutnya()" :disabled="busy || !!data.sedang_dipanggil"
                     class="px-4 py-2.5 rounded bg-ink text-white text-sm font-semibold hover:bg-black disabled:opacity-40 disabled:cursor-not-allowed">Panggil berikutnya</button>
         </div>
